@@ -1,0 +1,10 @@
+# Ignorar carpetas de compilación de ROS 2
+tnds_ws/build/
+tnds_ws/install/
+tnds_ws/log/
+
+# Ignorar archivos temporales de Python y sistema
+__pycache__/
+*.pyc
+.vscode/
+.DS_Store

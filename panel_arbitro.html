@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>TNDS - Hawk-Eye Pro</title>
+    <script src="https://cdn.jsdelivr.net/npm/roslib@1/build/roslib.min.js"></script>
+    <style>
+        :root {
+            --bg-dark: #0f172a; --bg-panel: #1e293b; --text-main: #f8fafc;
+            --accent: #3b82f6; --clean-color: #10b981; --let-color: #ef4444;
+        }
+
+        body { 
+            font-family: 'Segoe UI', system-ui, sans-serif; 
+            background-color: var(--bg-dark); color: var(--text-main); 
+            margin: 0; display: flex; height: 100vh; overflow: hidden;
+        }
+
+        .sidebar {
+            width: 280px; background-color: var(--bg-panel); padding: 20px;
+            display: flex; flex-direction: column; border-right: 2px solid #334155;
+            box-shadow: 5px 0 15px rgba(0,0,0,0.5); z-index: 10;
+        }
+
+        .sidebar h2 { text-align: center; border-bottom: 1px solid #334155; padding-bottom: 15px;}
+        
+        .status-badge {
+            padding: 10px; border-radius: 8px; text-align: center; font-weight: bold; margin-bottom: 30px;
+            background-color: #334155; color: #94a3b8;
+        }
+        .status-badge.connected { background-color: rgba(16, 185, 129, 0.2); color: var(--clean-color); border: 1px solid var(--clean-color); }
+
+        .main-content { flex-grow: 1; padding: 30px; display: flex; flex-direction: column; gap: 20px; }
+
+        /* EL NUEVO VISUALIZADOR 2D */
+        .canvas-container {
+            flex-grow: 1; background-color: #0b1121; border-radius: 15px;
+            border: 4px solid #334155; display: flex; flex-direction: column; 
+            align-items: center; justify-content: center; position: relative;
+            overflow: hidden; box-shadow: inset 0 0 50px rgba(0,0,0,0.8);
+            transition: border-color 0.3s;
+        }
+
+        canvas { background-color: transparent; width: 100%; max-height: 400px; }
+
+        .status-overlay {
+            position: absolute; top: 20px; font-size: 3rem; font-weight: 900; 
+            letter-spacing: 5px; opacity: 0.8; transition: all 0.3s;
+        }
+
+        .telemetry-panel {
+            height: 200px; background-color: #000; border-radius: 12px; border: 1px solid #334155;
+            display: flex; flex-direction: column;
+        }
+        .telemetry-header {
+            background-color: #1e293b; padding: 10px 15px; font-size: 0.85rem; color: #94a3b8;
+            display: flex; justify-content: space-between; border-bottom: 1px solid #334155;
+        }
+        .log-box {
+            padding: 15px; overflow-y: auto; flex-grow: 1; font-family: 'Consolas', monospace;
+            font-size: 0.9rem; color: #a7f3d0; line-height: 1.5;
+        }
+        .log-let { color: #fca5a5; font-weight: bold; }
+        
+        .pulse-red { border-color: var(--let-color) !important; box-shadow: 0 0 30px rgba(239, 68, 68, 0.4) !important;}
+        .pulse-green { border-color: var(--clean-color) !important; box-shadow: 0 0 30px rgba(16, 185, 129, 0.2) !important;}
+    </style>
+</head>
+<body>
+
+    <aside class="sidebar">
+        <h2>🎾 TNDS Hawk-Eye</h2>
+        <div id="connection-status" class="status-badge">🔌 Buscando Señal...</div>
+        <p style="color: #64748b; font-size: 0.9rem; text-align: center;">Esperando saques desde Gazebo</p>
+    </aside>
+
+    <main class="main-content">
+        <div id="canvas-container" class="canvas-container">
+            <div id="status-overlay" class="status-overlay" style="color: #64748b;">STANDBY</div>
+            <canvas id="courtCanvas" width="800" height="400"></canvas>
+        </div>
+
+        <div class="telemetry-panel">
+            <div class="telemetry-header">
+                <span>TNDS // RADAR DATA</span>
+                <button onclick="document.getElementById('log-box').innerHTML=''" style="background:#ef4444; color:white; border:none; border-radius:3px; cursor:pointer;">Limpiar</button>
+            </div>
+            <div id="log-box" class="log-box"></div>
+        </div>
+    </main>
+
+    <script>
+        // --- LÓGICA DE DIBUJO (CANVAS) ---
+        const canvas = document.getElementById('courtCanvas');
+        const ctx = canvas.getContext('2d');
+        let animationId;
+
+        function drawCourt() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            // Suelo
+            ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 300, canvas.width, 100);
+            ctx.strokeStyle = '#475569'; ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.moveTo(0, 300); ctx.lineTo(canvas.width, 300); ctx.stroke();
+            
+            // Red (Centro)
+            ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 6;
+            ctx.beginPath(); ctx.moveTo(400, 300); ctx.lineTo(400, 180); ctx.stroke();
+            // Cinta de la red
+            ctx.fillStyle = 'white'; ctx.fillRect(395, 180, 10, 10);
+        }
+
+        function animateShot(isLet) {
+            cancelAnimationFrame(animationId);
+            let frame = 0;
+            const startX = 50; const startY = 100;
+            
+            function render() {
+                drawCourt();
+                frame += 4; // Velocidad de la bola
+                
+                let x = startX + frame * 3;
+                let y;
+
+                if (isLet) {
+                    // Trayectoria que choca en la red (x=400)
+                    if (x < 390) {
+                        y = startY + Math.pow((x - startX)/15, 2); // Cae hacia la red
+                    } else {
+                        x = 390; // Se estrella
+                        y = 180 + (frame - 110) * 5; // Cae al suelo
+                        if (y > 290) y = 290;
+                    }
+                } else {
+                    // Trayectoria limpia (parábola amplia)
+                    y = startY + Math.pow((x - 400)/15, 2) - 100; 
+                    if (y > 290) y = 290; // Bota en el suelo
+                }
+
+                // Dibuja la pelota
+                ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2);
+                ctx.fillStyle = '#eab308'; ctx.fill(); // Amarilla
+                ctx.lineWidth = 2; ctx.strokeStyle = '#000'; ctx.stroke();
+
+                if (x < canvas.width + 50 && y <= 290) {
+                    animationId = requestAnimationFrame(render);
+                }
+            }
+            render();
+        }
+
+        drawCourt(); // Dibujar pista inicial
+
+        // --- LÓGICA DE ROS 2 ---
+        const statusDiv = document.getElementById('connection-status');
+        const container = document.getElementById('canvas-container');
+        const overlay = document.getElementById('status-overlay');
+        const logBox = document.getElementById('log-box');
+
+        function addLog(msg, type) {
+            const time = new Date().toISOString().split('T')[1].slice(0, -1);
+            const spanClass = type === "LET" ? "log-let" : "";
+            logBox.innerHTML += `<div class="${spanClass}">[${time}] > ${msg}</div>`;
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        var ros = new ROSLIB.Ros({ url : 'ws://127.0.0.1:9090' });
+
+        ros.on('connection', () => {
+            statusDiv.className = 'status-badge connected';
+            statusDiv.innerText = '🟢 SENSOR ACTIVO';
+            addLog('Conexión con Gazebo establecida.');
+        });
+
+        var letListener = new ROSLIB.Topic({
+            ros : ros, name : '/tnds/let_status', messageType : 'std_msgs/msg/String'
+        });
+
+        letListener.subscribe((message) => {
+            if (message.data === "READY") return; // Ignora el mensaje de inicio
+
+            if (message.data === "LET") {
+                container.className = 'canvas-container pulse-red';
+                overlay.innerText = '¡LET DETECTADO!'; overlay.style.color = '#ef4444';
+                addLog('⚠️ INFRACCIÓN: La pelota ha impactado en la red.', 'LET');
+                animateShot(true);
+            } else if (message.data === "CLEAN") {
+                container.className = 'canvas-container pulse-green';
+                overlay.innerText = 'SAQUE LIMPIO'; overlay.style.color = '#10b981';
+                addLog('✅ Trayectoria validada.', 'CLEAN');
+                animateShot(false);
+            }
+            
+            // Volver a estado neutral
+            setTimeout(() => {
+                container.className = 'canvas-container';
+                overlay.style.color = 'transparent';
+            }, 1200);
+        });
+    </script>
+</body>
+</html>
